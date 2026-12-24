@@ -56,14 +56,27 @@ export function Field({ id, label, hint, error, optional, children }: FieldProps
   );
 }
 
-/** Moves focus to the first control marked invalid inside a form, after React has painted it. */
+/**
+ * Focuses an element and brings it on screen. The browser's own focus scrolling is skipped because
+ * WebKit works it out before the new layout and leaves the element out of view.
+ */
+export function focusInView(element: HTMLElement | null | undefined) {
+  if (!element) return;
+  element.focus({ preventScroll: true });
+  requestAnimationFrame(() => requestAnimationFrame(() => {
+    const { top, bottom } = element.getBoundingClientRect();
+    if (top < 0 || bottom > window.innerHeight) element.scrollIntoView({ block: "center", behavior: "instant" });
+  }));
+}
+
+/** Moves focus to the first control marked invalid inside a form, after React has rendered it. */
 export function useFocusFirstError(errors: object) {
   const form = useRef<HTMLFormElement>(null);
   const pending = useRef(false);
   useEffect(() => {
     if (!pending.current) return;
     pending.current = false;
-    form.current?.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus();
+    focusInView(form.current?.querySelector<HTMLElement>('[aria-invalid="true"]'));
   }, [errors]);
   return { form, requestFocus: () => { pending.current = true; } };
 }

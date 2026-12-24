@@ -1,4 +1,4 @@
-// Drives the built export (dist/) in Chromium at a gateway-style subpath and checks the primary flows.
+// Drives the built export (dist/) in Chromium, or WebKit with BROWSER=webkit, at a gateway-style subpath and checks the primary flows.
 // Needs Playwright, which is not a project dependency:
 //   npm install --prefix /some/dir playwright && /some/dir/node_modules/.bin/playwright install chromium
 //   PLAYWRIGHT_MODULE=/some/dir/node_modules/playwright/index.mjs npm run test:browser
@@ -10,7 +10,8 @@ import { mkdir, readFile } from "node:fs/promises";
 import { extname, join, normalize } from "node:path";
 import { pathToFileURL } from "node:url";
 
-const { chromium } = await import(process.env.PLAYWRIGHT_MODULE ? pathToFileURL(process.env.PLAYWRIGHT_MODULE).href : "playwright");
+const playwright = await import(process.env.PLAYWRIGHT_MODULE ? pathToFileURL(process.env.PLAYWRIGHT_MODULE).href : "playwright");
+const ENGINE = process.env.BROWSER === "webkit" ? "webkit" : "chromium";
 const SHOTS = process.env.SHOTS;
 if (SHOTS) await mkdir(SHOTS, { recursive: true });
 
@@ -29,15 +30,15 @@ await new Promise((ok) => server.once("listening", ok));
 const BASE = `http://127.0.0.1:${server.address().port}/ipfs/site/`;
 
 const proxy = process.env.LIVE_RPC && process.env.HTTPS_PROXY ? { server: process.env.HTTPS_PROXY, bypass: "127.0.0.1" } : undefined;
-const browser = await chromium.launch({ ...(proxy && { proxy }) });
+const browser = await playwright[ENGINE].launch({ ...(proxy && { proxy }) });
 const problems = [];
 
 const word = (n) => BigInt(n).toString(16).padStart(64, "0");
 const str = (s) => word(32) + word(s.length) + Buffer.from(s).toString("hex").padEnd(64, "0");
 const CALLS = { "0x06fdde03": str("Donink"), "0x95d89b41": str("DONINK"), "0x18160ddd": word(999999999999999999999999978n), "0x313ce567": word(18) };
 
-async function open(path, { width = 1440, height = 900, wallet, rpc = "ok", mobile = false } = {}) {
-  const context = await browser.newContext({ viewport: { width, height }, isMobile: mobile, hasTouch: mobile, acceptDownloads: true, ...(mobile && { userAgent: "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15" }) });
+async function open(path, { width = 1440, height = 900, wallet, rpc = "ok", mobile = false, locale = "en-US", context: shared } = {}) {
+  const context = shared ?? await browser.newContext({ locale, viewport: { width, height }, isMobile: mobile, hasTouch: mobile, acceptDownloads: true, ...(mobile && { userAgent: "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15" }) });
   if (wallet) await context.addInitScript(mockWallet, wallet);
   if (!process.env.LIVE_RPC) await context.route("https://rpc-gel.inkonchain.com/**", async (route) => {
     if (rpc === "down") return route.abort();
@@ -55,9 +56,9 @@ async function open(path, { width = 1440, height = 900, wallet, rpc = "ok", mobi
 }
 
 // Two EIP-6963 wallets that share state. Ink is unknown until wallet_addEthereumChain.
-function mockWallet({ chain, reject }) {
+function mockWallet({ chain, reject, rejectSwitch }) {
   const listeners = {};
-  const state = { chain, known: chain === "0xdef1", calls: [], authorized: false };
+  const state = { move: (id) => move(id), chain, known: chain === "0xdef1", calls: [], authorized: false };
   window.__wallet = state;
   const account = "0x506AEC168001d147af25844cCa71d53ca8235C52";
   const move = (id) => { state.chain = id; (listeners.chainChanged ?? []).forEach((f) => f(id)); };
@@ -73,7 +74,7 @@ function mockWallet({ chain, reject }) {
           return method === "eth_requestAccounts" ? [account] : [{ parentCapability: "eth_accounts", caveats: [{ type: "restrictReturnedAccounts", value: [account] }] }];
         case "eth_accounts": return state.authorized ? [account] : [];
         case "eth_chainId": return state.chain;
-        case "wallet_switchEthereumChain": if (!state.known) fail(4902, "Unrecognized chain ID"); move(params[0].chainId); return null;
+        case "wallet_switchEthereumChain": if (rejectSwitch && !state.allow) { await new Promise((ok) => setTimeout(ok, 600)); fail(4001, "User rejected the request."); } if (!state.known) fail(4902, "Unrecognized chain ID"); move(params[0].chainId); return null;
         case "wallet_addEthereumChain": state.known = true; move(params[0].chainId); return null;
         case "wallet_revokePermissions": state.authorized = false; return null;
         default: return fail(4200, `Unsupported ${method}`);
@@ -151,8 +152,13 @@ await check("navigation: every page is reachable by keyboard-operable menu at 39
     await page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: label }).press("Enter");
     await page.getByRole("heading", { level: 1, name: heading }).waitFor();
   }
-  await page.getByRole("button", { name: "Menu" }).click();
+  await page.getByRole("button", { name: "Menu" }).focus();
+  await page.keyboard.press("Enter");
+  const stops = [];
+  for (let i = 0; i < 4; i++) { await page.keyboard.press("Tab"); stops.push(await page.evaluate(() => document.activeElement.textContent)); }
+  assert.deepEqual(stops, ["Home", "Nominate a charity", "Launch studio", "Impact ledger"]);
   await page.keyboard.press("Escape");
+  assert.equal(await page.evaluate(() => document.activeElement.id), "menu-button");
   assert.equal(await page.getByRole("button", { name: "Menu" }).getAttribute("aria-expanded"), "false");
   await page.context().close();
 });
@@ -212,10 +218,101 @@ await check("submit: EIN and .org rules, local save, download, reload, delete an
   await page.getByText("Verified 501(c)(3), awaiting written sign-off and Hookit launch rails").waitFor();
   await page.getByRole("heading", { name: "Example Owl Rescue Inc." }).waitFor();
   await page.getByRole("button", { name: "Delete the nomination for Example Owl Rescue Inc." }).click();
-  assert.equal(await page.getByRole("heading", { name: "Example Owl Rescue Inc." }).count(), 0);
+  await page.getByRole("heading", { name: "Example Owl Rescue Inc." }).waitFor({ state: "detached" });
   await page.getByRole("button", { name: "Undo" }).click();
   await page.getByRole("heading", { name: "Example Owl Rescue Inc." }).waitFor();
   await page.context().close();
+});
+
+const onScreen = (page) => page.evaluate(() => { const r = document.activeElement.getBoundingClientRect(); return r.top >= 0 && r.bottom <= innerHeight; });
+const nominate = async (page, name) => {
+  await page.getByLabel("Organization legal name").fill(name);
+  await page.getByLabel("IRS 501(c)(3) EIN").fill("12-3456789");
+  await page.getByLabel("Official website URL").fill("https://example.org");
+  await page.getByLabel("Endaoment DAF").check();
+  await page.getByLabel("Campaign story").fill("Provide supplies to rehabilitate wildlife.");
+  await page.getByLabel(/I understand that a nomination/).check();
+};
+const draft = async (page, name, ticker) => {
+  await page.getByRole("radio", { name: /The Aark/ }).check();
+  await page.getByLabel("Token name").fill(name);
+  await page.getByLabel("Ticker").fill(ticker);
+  await page.getByRole("button", { name: "Save draft", exact: true }).click();
+  await page.getByText("Draft saved in this browser.").waitFor();
+};
+
+await check("submit: the focused error and the focused confirmation are on screen on a phone", async () => {
+  const page = await open("submit/", { width: 390, height: 844, mobile: true });
+  const save = page.getByRole("button", { name: "Save nomination" });
+  await save.scrollIntoViewIfNeeded();
+  await page.waitForTimeout(500);
+  await save.tap();
+  await page.waitForTimeout(450);
+  assert.equal(await page.evaluate(() => document.activeElement.id), "legalName");
+  assert.ok(await onScreen(page), "first invalid field is off screen");
+  await nominate(page, "Native Owl Rescue");
+  await save.scrollIntoViewIfNeeded();
+  await page.waitForTimeout(500);
+  await save.tap();
+  await page.waitForTimeout(450);
+  assert.equal(await page.evaluate(() => document.activeElement.textContent), "Saved locally for BananaLabs review");
+  assert.ok(await onScreen(page), "confirmation is off screen");
+  await page.context().close();
+});
+
+await check("saved names: long unbroken names wrap at 320 on both forms", async () => {
+  const width = (page) => page.evaluate(() => document.documentElement.scrollWidth);
+  const page = await open("submit/", { width: 320, height: 700 });
+  await nominate(page, "W".repeat(90));
+  await page.getByRole("button", { name: "Save nomination" }).click();
+  await page.locator(".queue").getByRole("heading", { name: "W".repeat(90) }).waitFor();
+  assert.equal(await width(page), 320);
+  await page.locator(".queue").getByRole("button", { name: /^Delete/ }).click();
+  await page.getByRole("button", { name: "Undo" }).waitFor();
+  assert.equal(await width(page), 320);
+  await shot(page, "submit-long-320");
+  const studio = await open("launch/", { context: page.context() });
+  await draft(studio, "W".repeat(32), "W".repeat(10));
+  assert.equal(await width(studio), 320);
+  await studio.getByRole("button", { name: /^Edit draft/ }).click();
+  assert.equal(await width(studio), 320);
+  await shot(studio, "launch-long-320");
+  await page.context().close();
+});
+
+await check("saved entries: two open tabs keep each other's saves, deletes and undos", async () => {
+  const a = await open("submit/");
+  const context = a.context();
+  const b = await open("submit/", { context });
+  const names = (page) => page.locator(".queue h3").allInnerTexts();
+  const until = async (page, read, expected) => { for (let i = 0; i < 40; i++) { if (JSON.stringify(await read(page)) === JSON.stringify(expected)) return; await page.waitForTimeout(50); } assert.deepEqual(await read(page), expected, `expected ${expected} in ${page.url()}`); };
+  const AARK = "Campaign #1: The Aark";
+  await nominate(a, "Owl Aid");
+  await a.getByRole("button", { name: "Save nomination" }).click();
+  await nominate(b, "Fox Aid");
+  await b.getByRole("button", { name: "Save nomination" }).click();
+  for (const page of [a, b]) await until(page, names, [AARK, "Fox Aid", "Owl Aid"]);
+  await a.getByRole("button", { name: "Delete the nomination for Owl Aid" }).click();
+  await until(b, names, [AARK, "Fox Aid"]);
+  await b.getByRole("button", { name: "Delete the nomination for Fox Aid" }).click();
+  await until(a, names, [AARK]);
+  await a.getByRole("button", { name: "Undo" }).click();
+  await until(a, names, [AARK, "Owl Aid"]);
+  await b.getByRole("button", { name: "Undo" }).click();
+  await until(b, names, [AARK, "Fox Aid", "Owl Aid"]);
+  await b.reload();
+  await until(b, names, [AARK, "Fox Aid", "Owl Aid"]);
+
+  const [c, d] = [await open("launch/", { context }), await open("launch/", { context })];
+  const drafts = (page) => page.locator(".queue li strong").allInnerTexts();
+  await draft(c, "Owl Aid", "OWLAID");
+  await draft(d, "Fox Aid", "FOXAID");
+  for (const page of [c, d]) await until(page, drafts, ["Fox Aid", "Owl Aid"]);
+  // Saving again edits the same draft rather than adding one.
+  await draft(c, "Owl Aid Two", "OWLAID");
+  await d.reload();
+  await until(d, drafts, ["Owl Aid Two", "Fox Aid"]);
+  await context.close();
 });
 
 await check("submit: X profile option requires a handle", async () => {
@@ -223,6 +320,9 @@ await check("submit: X profile option requires a handle", async () => {
   await page.getByLabel("Official X profile").check();
   await page.getByRole("button", { name: "Save nomination" }).click();
   await page.getByText("Enter the X handle linked from").waitFor();
+  await page.getByLabel("Official X handle").fill("https://x.com/i/lists/123");
+  await page.getByRole("button", { name: "Save nomination" }).click();
+  await page.getByText("Enter the charity’s @handle or a link to its X profile").waitFor();
   await page.context().close();
 });
 
@@ -238,6 +338,38 @@ await check("launch: simulator shows exact shares for ETH and USDG and explains 
   assert.ok(!/\d USDG/.test(await out.innerText()));
   await page.getByRole("button", { name: "10,000 USDG", exact: true }).click();
   assert.match(await out.innerText(), /35 USDG/);
+  await page.context().close();
+});
+
+await check("launch: a comma decimal is read as one in French and explained in English", async () => {
+  const french = await open("launch/", { locale: "fr-FR" });
+  const out = french.locator("output");
+  const volume = french.getByLabel("Swap volume in ETH");
+  for (const text of ["2,5", "2.5"]) {
+    await volume.fill(text);
+    assert.match(await out.innerText(), /0\.00875 ETH[\s\S]*0\.00875 ETH[\s\S]*0\.0075 ETH[\s\S]*0\.025 ETH/, text);
+  }
+  await volume.fill("1,234");
+  await french.getByText("1,234 can mean two amounts.").waitFor();
+  assert.ok(!/\d ETH/.test(await out.innerText()));
+  await french.locator('input[name="quote"][value="USDG"]').check();
+  await french.getByRole("button", { name: "10,000 USDG", exact: true }).click();
+  assert.match(await out.innerText(), /35 USDG/);
+  await french.context().close();
+  const page = await open("launch/");
+  for (const text of ["2,5", "12,34,5"]) {
+    await page.getByLabel("Swap volume in ETH").fill(text);
+    await page.getByText("Use digits and one decimal point, for example 2.5").waitFor();
+    assert.ok(!/\d ETH/.test(await page.locator("output").innerText()), text);
+  }
+  await page.context().close();
+});
+
+await check("launch: signed out, the charity and the token name are on the first phone screen", async () => {
+  const page = await open("launch/", { width: 390, height: 844 });
+  const box = await page.getByLabel("Token name").boundingBox();
+  assert.ok(box.y + box.height <= 844, `Token name ends at ${box.y + box.height}`);
+  await page.getByText("You can save a draft without a wallet.").waitFor();
   await page.context().close();
 });
 
@@ -269,7 +401,8 @@ await check("launch: launch button stays disabled; a draft validates, saves with
 
 await check("wallet: MetaMask and Rabby are listed; connecting switches to Ink and adds it when unknown", async () => {
   const page = await open("launch/", { wallet: { chain: "0x1" } });
-  await page.getByRole("button", { name: "Connect wallet" }).click();
+  assert.equal(await page.locator(".wallet-panel").count(), 0);
+  await page.getByRole("button", { name: "Connect", exact: true }).click();
   const sheet = page.getByRole("dialog", { name: "Connect a wallet" });
   await sheet.getByRole("button", { name: "Rabby Wallet" }).waitFor();
   await sheet.getByRole("button", { name: "Coinbase Wallet" }).waitFor();
@@ -285,7 +418,7 @@ await check("wallet: MetaMask and Rabby are listed; connecting switches to Ink a
   assert.match(add.params[0].blockExplorerUrls[0], /^https:\/\/explorer\.inkonchain\.com/);
   assert.equal(await page.getByRole("dialog").count(), 0);
   await page.getByRole("button", { name: "Add Ink to wallet" }).click();
-  await page.getByText("Ink is in your wallet.").waitFor();
+  await page.locator(".wallet-panel").getByText("Ink is in your wallet.").waitFor();
   await shot(page, "launch-connected-1440", false);
   await page.setViewportSize({ width: 320, height: 640 });
   const header = (await page.locator(".site-header").boundingBox()).height;
@@ -309,6 +442,25 @@ await check("wallet: a wallet that leaves Ink gets a switch prompt", async () =>
   assert.ok((await page.locator(".site-header").boundingBox()).height <= 72, "wrong-network header wraps at 320");
   await page.locator(".wallet-panel").getByRole("button", { name: "Switch to Ink" }).click();
   await page.getByText("Connected to Ink (57073) as").waitFor();
+  await page.context().close();
+});
+
+await check("wallet: a switch started in the header shows as pending, then cancelled, in the sheet", async () => {
+  const page = await open("launch/", { width: 390, height: 844, wallet: { chain: "0xdef1", rejectSwitch: true } });
+  await page.getByRole("button", { name: "Connect", exact: true }).click();
+  await page.getByRole("button", { name: "MetaMask" }).click();
+  await page.getByText("Connected to Ink (57073) as").waitFor();
+  await page.evaluate(() => { window.__wallet.calls.length = 0; window.__wallet.move("0x1"); });
+  await page.locator(".site-header").getByRole("button", { name: "Switch to Ink" }).click();
+  const sheet = page.getByRole("dialog", { name: "Your wallet" });
+  assert.ok(await sheet.getByRole("button", { name: "Check your wallet…" }).isDisabled());
+  await sheet.getByText("Switching to Ink was cancelled in your wallet. You can try again.").waitFor();
+  const asked = () => page.evaluate(() => window.__wallet.calls.filter((c) => c.method === "wallet_switchEthereumChain").length);
+  assert.equal(await asked(), 1);
+  await page.evaluate(() => { window.__wallet.allow = true; });
+  await sheet.getByRole("button", { name: "Switch to Ink" }).click();
+  await sheet.getByText("Connected to Ink (57073).").waitFor();
+  assert.equal(await asked(), 2);
   await page.context().close();
 });
 
@@ -356,5 +508,5 @@ await check("no page errors, console errors or missing files", async () => asser
 await browser.close();
 server.close();
 const failed = results.filter(([ok]) => !ok).length;
-console.log(`\n${results.length - failed} of ${results.length} browser checks passed`);
+console.log(`\n${results.length - failed} of ${results.length} browser checks passed in ${ENGINE}`);
 process.exit(failed ? 1 : 0);

@@ -26,11 +26,12 @@ npm test            # unit tests: fees, validation, config, ledger reads
 `dist/` is committed and is what gets published. Rebuild it after any source change. The repository
 has no `.gitignore`, so do not commit `node_modules/`.
 
-Browser checks drive the built `dist/` in Chromium. Playwright is not a project dependency:
+Browser checks drive the built `dist/` in Chromium or WebKit. Playwright is not a project dependency:
 
 ```sh
-npm install --prefix ~/pw playwright && ~/pw/node_modules/.bin/playwright install chromium
+npm install --prefix ~/pw playwright && ~/pw/node_modules/.bin/playwright install chromium webkit
 PLAYWRIGHT_MODULE=~/pw/node_modules/playwright/index.mjs npm run test:browser
+BROWSER=webkit PLAYWRIGHT_MODULE=~/pw/node_modules/playwright/index.mjs npm run test:browser
 ```
 
 `LIVE_RPC=1` uses the real Ink RPC instead of a mock. `SHOTS=dir` saves screenshots.
@@ -56,7 +57,8 @@ When the vault is deployed:
 2. Compare [`src/config/doninkCharityVaultAbi.ts`](src/config/doninkCharityVaultAbi.ts) with the
    verified contract. Its read-only views are **stubs written before deployment** and may need to change.
 3. Set the campaign's `token` and `vaultCampaignId`, and add payout hashes to `receiptTxs`.
-4. Update the pre-launch wording on the home page, then build.
+4. Update the pre-launch wording on the home page, in the descriptions in `index.html` and in the
+   caption drawn into `public/og.png`, then build.
 
 The impact ledger then reads the vault. If a read fails it says so and offers a retry. It never shows
 a zero for a failed read.

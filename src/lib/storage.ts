@@ -1,3 +1,4 @@
+import { useCallback, useEffect, useState } from "react";
 import type { Payout } from "./validation.ts";
 import type { QuoteSymbol } from "../config/donink.ts";
 
@@ -41,14 +42,52 @@ export function load<K extends keyof Shapes>(kind: K): Shapes[K][] {
   }
 }
 
-/** False when the browser refuses to store it (private mode, full storage). */
-export function save<K extends keyof Shapes>(kind: K, items: Shapes[K][]): boolean {
-  try {
-    localStorage.setItem(KEYS[kind], JSON.stringify(items));
-    return true;
-  } catch {
-    return false;
-  }
+/**
+ * Applies one change to the list as it is stored now, not as this tab last saw it, so tabs never
+ * overwrite each other. Null when the browser refuses to store it (private mode, full storage).
+ */
+export async function update<K extends keyof Shapes>(kind: K, change: (latest: Shapes[K][]) => Shapes[K][]): Promise<Shapes[K][] | null> {
+  const write = () => {
+    try {
+      const next = change(load(kind));
+      localStorage.setItem(KEYS[kind], JSON.stringify(next));
+      return next;
+    } catch {
+      return null;
+    }
+  };
+  // Web Locks needs HTTPS or localhost. Without it the read and write still run in one synchronous step.
+  if (!navigator.locks) return write();
+  return new Promise((resolve) => {
+    navigator.locks.request(KEYS[kind], async () => {
+      resolve(write());
+      // WebKit shows a write to other tabs a moment later, so the next tab in line waits for it.
+      await new Promise((settled) => setTimeout(settled, 100));
+    }).catch(() => resolve(write()));
+  });
+}
+
+export const put = <T extends { id: string }>(item: T) => (latest: T[]) => [item, ...latest.filter((x) => x.id !== item.id)];
+export const remove = <T extends { id: string }>(id: string) => (latest: T[]) => latest.filter((x) => x.id !== id);
+
+/** The saved list, kept in step with other tabs, and a function that changes it. */
+export function useSaved<K extends keyof Shapes>(kind: K) {
+  const [items, setItems] = useState(() => load(kind));
+  useEffect(() => {
+    const refresh = () => setItems(load(kind));
+    const onStorage = (event: StorageEvent) => { if (event.key === KEYS[kind] || event.key === null) refresh(); };
+    // A page restored by the Back button missed any storage events sent while it was frozen.
+    const onShow = (event: PageTransitionEvent) => { if (event.persisted) refresh(); };
+    window.addEventListener("storage", onStorage);
+    window.addEventListener("pageshow", onShow);
+    return () => { window.removeEventListener("storage", onStorage); window.removeEventListener("pageshow", onShow); };
+  }, [kind]);
+  const commit = useCallback(async (change: (latest: Shapes[K][]) => Shapes[K][]) => {
+    const next = await update(kind, change);
+    if (next) setItems(next);
+    return next !== null;
+  }, [kind]);
+  return [items, commit] as const;
 }
 
 export const newId = () => `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;

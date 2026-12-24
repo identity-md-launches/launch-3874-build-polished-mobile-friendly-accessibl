@@ -17,7 +17,7 @@ function Hero() {
       <div className="hero-copy">
         <p className="eyebrow">BUILT ON INK L2 - LAUNCHING ON HOOKIT</p>
         <h1><span>Trade on Ink.</span> <span>Fund Real Causes.</span></h1>
-        <p className="lede">Donink routes a fixed share of every swap’s protocol fee <span className="nowrap">on-chain</span> into segregated, verifiable charity vaults.</p>
+        <p className="lede">When campaigns launch on Ink, Donink will route a fixed share of every swap’s protocol fee <span className="nowrap">on-chain</span> into segregated, verifiable charity vaults.</p>
         <div className="actions">
           <a className="btn btn-primary btn-large" href="#fink">Explore Campaign #1: $FINK</a>
           <a className="btn btn-large" href="#donink">About $DONINK</a>

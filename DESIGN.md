@@ -70,11 +70,15 @@ tracks at -0.03em and h2 at -0.02em. Headings balance; paragraphs cap at 68ch. C
 | up to 40rem | The connect sheet docks to the bottom |
 | from 34rem | `.pair` fields sit side by side |
 | from 52rem | `.path` and `.totals` become three columns; the ledger becomes a table |
-| from 56rem | Navigation shows inline instead of behind the menu button |
+| from 56rem | Navigation shows inline, before Connect, instead of below the menu button |
 | from 60rem | Hero, `.campaign`, `.token` and `.columns` become two columns |
 
+`Layout.tsx` repeats the 56rem breakpoint to place the navigation in the DOM where it appears on
+screen, so the Tab order matches: Menu, then the links it opened. Change both together.
+
 Below 52rem each ledger row is a labelled list. The markup keeps explicit table roles so the
-semantics survive. On tall desktop screens the draft preview is sticky until a draft is saved.
+semantics survive. `.columns` tracks can shrink below their content, and saved names wrap at any
+character, so a long unbroken name never widens the page. On tall desktop screens the draft preview is sticky until a draft is saved.
 
 ## Elevation & Depth
 
@@ -92,11 +96,13 @@ Controls use `--radius-control` (12px), small buttons 8px, panels `--radius-pane
 | --- | --- | --- |
 | Page shell | `mount()` in `src/components/Layout.tsx` | Skip link, header, tax notice, main, footer. Every page uses it |
 | Buttons | `.btn`, `.btn-primary`, `.btn-large`, `.btn-small` | Hover, active (0.96 scale), focus, disabled (dashed). Touch height 44px, small 36px |
-| Connect | `ConnectControl`, `NetworkActions`, `useWallet` in `src/components/Wallet.tsx` | Connect, wrong network, connected, pending and rejected states |
+| Connect | `ConnectControl`, `NetworkActions`, `useWallet` in `src/components/Wallet.tsx` | Connect, wrong network, connected, pending and rejected states. One shared state, so a request started in the header is reported in the sheet |
+| Wallet panel | `WalletPanel` in `src/pages/launch.tsx` | Only shown once a wallet is connected. Signed out, the header holds the one Connect button |
 | Field | `Field` in `src/components/ui.tsx` | Label, hint, control and error joined by id. Errors get a 2px edge and text |
+| Form outcome | `focusInView` in `src/components/ui.tsx` | Focuses the first invalid control or the success heading, then centers it if it is off screen |
 | Choice | `.choice` | Whole-row radio or checkbox label |
 | Fee split | `src/components/FeeSplit.tsx` | Always visible. `locked` adds the immutable wording |
-| Simulator | `src/components/Simulator.tsx` | BigInt math from `src/lib/fees.ts` |
+| Simulator | `src/components/Simulator.tsx` | BigInt math from `src/lib/fees.ts`. Reads the visitor's decimal separator, prints amounts as 1,234.5, and refuses text that could mean two amounts |
 | Facts | `dl.facts` | Label and value rows |
 | Steps | `ol.path` | A numbered process with a real order |
 | Ledger | `Row` in `src/pages/impact.tsx`, `.ledger` | Table on wide screens, labelled rows on narrow ones |

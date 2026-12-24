@@ -20,7 +20,11 @@ function walletError(error: unknown, action: string): string {
   return `${action} did not finish. Unlock your wallet and try again.`;
 }
 
-const SheetContext = createContext<() => void>(() => {});
+type Wallet = ReturnType<typeof useWalletState>;
+const WalletContext = createContext<Wallet | null>(null);
+
+/** One shared wallet state, so the header, the sheet and the launch studio report the same request. */
+export const useWallet = (): Wallet => use(WalletContext)!;
 
 export function WalletProvider({ children }: { children: ReactNode }) {
   const [reconnect] = useState(hasRecentWallet);
@@ -35,25 +39,27 @@ function SheetHost({ children }: { children: ReactNode }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const open = useCallback(() => dialog.current?.showModal(), []);
   const close = useCallback(() => dialog.current?.close(), []);
-  const { isConnected } = useConnection();
+  const wallet = useWalletState(open);
+  const { isConnected } = wallet;
   useEffect(() => { if (isConnected) close(); }, [isConnected, close]);
   return (
-    <SheetContext value={open}>
+    <WalletContext value={wallet}>
       {children}
       <dialog ref={dialog} className="sheet" aria-labelledby="sheet-title" onClick={(e) => { if (e.target === e.currentTarget) close(); }}>
         <Sheet close={close} />
       </dialog>
-    </SheetContext>
+    </WalletContext>
   );
 }
 
-export function useWallet() {
-  const openSheet = use(SheetContext);
+function useWalletState(showSheet: () => void) {
   const { address, chainId, isConnected, connector } = useConnection();
-  const { mutate: switchChain, isPending: switching, error: switchError } = useSwitchChain();
+  const { mutate: switchChain, reset, isPending: switching, error: switchError } = useSwitchChain();
   const [addNote, setAddNote] = useState("");
   const onInk = isConnected && chainId === INK.chainId;
 
+  /** A sheet opened again starts without the outcome of an earlier request, unless one is still open. */
+  const openSheet = () => { if (!switching) { reset(); setAddNote(""); } showSheet(); };
   /** Sends wallet_switchEthereumChain, which wagmi follows with wallet_addEthereumChain if Ink is unknown. */
   const switchToInk = () => { setAddNote(""); switchChain({ chainId: INK.chainId }); };
   const addInk = async () => {
@@ -75,7 +81,7 @@ export function useWallet() {
 export function ConnectControl() {
   const { address, isConnected, onInk, openSheet, switchToInk, switching } = useWallet();
   if (!isConnected || !address) return <button type="button" className="btn" onClick={openSheet}>Connect</button>;
-  if (!onInk) return <button type="button" className="btn" onClick={() => { openSheet(); switchToInk(); }} disabled={switching}>Switch to Ink</button>;
+  if (!onInk) return <button type="button" className="btn" onClick={() => { openSheet(); if (!switching) switchToInk(); }}>Switch to Ink</button>;
   return <button type="button" className="btn" onClick={openSheet} aria-label={`Wallet ${short(address)}, open wallet details`}>{short(address)}</button>;
 }
 

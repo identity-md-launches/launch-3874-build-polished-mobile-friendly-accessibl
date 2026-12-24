@@ -82,7 +82,7 @@ function ImpactPage() {
         <h2 id="claims-title">Nonprofit claim status</h2>
         <p>No funds are waiting to be claimed. Escrow opens only after the vault is deployed on Ink. For charities paid through their X profile, it is designed to work like this:</p>
         <ol className="path">
-          <li><h3>Funds wait in escrow</h3><p>The escrow is keyed by <code>keccak256(numeric X user id)</code>. The numeric id stays the same if the handle changes, so a renamed or lookalike account cannot match it.</p></li>
+          <li><h3>Funds wait in escrow</h3><p>The escrow is keyed by <code>keccak256(numeric X user id)</code>. If the charity changes its handle, the same account can still claim. A lookalike account has a different numeric ID.</p></li>
           <li><h3>A claim waits 48 hours</h3><p>The charity names a claim wallet and a 48-hour timelock starts. If the account was hijacked, the claim can be cancelled before the timelock ends.</p></li>
           <li><h3>Unclaimed funds still go to charity</h3><p>After 90–180 days unclaimed, funds go strictly to a vetted 501(c)(3) or DAF such as Endaoment. They never go to operations.</p></li>
         </ol>

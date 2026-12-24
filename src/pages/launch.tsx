@@ -1,4 +1,4 @@
-import { useState, type ChangeEvent, type FormEvent } from "react";
+import { useRef, useState, type ChangeEvent, type FormEvent } from "react";
 import { FeeSplit } from "../components/FeeSplit.tsx";
 import { CheckIcon, LockIcon } from "../components/Icons.tsx";
 import { mount } from "../components/Layout.tsx";
@@ -7,27 +7,20 @@ import { Field, Out, useFocusFirstError } from "../components/ui.tsx";
 import { NetworkActions, useWallet } from "../components/Wallet.tsx";
 import { explorerAddress, INK, QUOTE_TOKENS, USDG, VERIFIED_CHARITIES, type QuoteSymbol } from "../config/donink.ts";
 import { LOGO_TYPES, readLogo } from "../lib/logo.ts";
-import { downloadJson, formatDate, load, newId, save, type Draft } from "../lib/storage.ts";
+import { downloadJson, formatDate, newId, put, remove, useSaved, type Draft } from "../lib/storage.ts";
 import { validateDraft, type DraftInput, type Errors } from "../lib/validation.ts";
 
 const EMPTY = { id: "", charityId: "", name: "", ticker: "", quote: "ETH" as QuoteSymbol, logo: "" };
 
+/** Shown only when there is an account or network to report. The header holds the Connect button. */
 function WalletPanel() {
-  const { address, isConnected, onInk, openSheet } = useWallet();
+  const { address, isConnected, onInk } = useWallet();
+  if (!isConnected || !address) return null;
   return (
     <section className="wallet-panel" aria-labelledby="wallet-title">
       <h2 id="wallet-title">Wallet</h2>
-      {!isConnected || !address ? (
-        <>
-          <p>Works with MetaMask, Rabby, Ledger and other EVM wallets. Optional for drafts.</p>
-          <button type="button" className="btn" onClick={openSheet}>Connect wallet</button>
-        </>
-      ) : (
-        <>
-          <p>{onInk ? `Connected to Ink (${INK.chainId}) as` : `On another network. Switch to Ink (${INK.chainId}) to continue as`} <code>{address}</code></p>
-          <NetworkActions />
-        </>
-      )}
+      <p>{onInk ? `Connected to Ink (${INK.chainId}) as` : `On another network. Switch to Ink (${INK.chainId}) to continue as`} <code>{address}</code></p>
+      <NetworkActions />
     </section>
   );
 }
@@ -38,8 +31,9 @@ function LaunchPage() {
   const [errors, setErrors] = useState<Errors<DraftInput>>({});
   const [logoError, setLogoError] = useState("");
   const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
-  const [drafts, setDrafts] = useState(() => load("drafts"));
+  const [drafts, commit] = useSaved("drafts");
   const [removed, setRemoved] = useState<Draft | null>(null);
+  const saving = useRef(false);
   const { form, requestFocus } = useFocusFirstError(errors);
   const charity = VERIFIED_CHARITIES.find((c) => c.id === draft.charityId);
 
@@ -48,7 +42,6 @@ function LaunchPage() {
     setErrors((old) => Object.fromEntries(Object.entries(old).filter(([key]) => !(key in change))));
     setMessage(null);
   };
-  const store = (next: Draft[]) => { const ok = save("drafts", next); if (ok) setDrafts(next); return ok; };
 
   const pickLogo = async (event: ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
@@ -59,8 +52,9 @@ function LaunchPage() {
     if (result.ok) set({ logo: result.logo });
   };
 
-  const submit = (event: FormEvent) => {
+  const submit = async (event: FormEvent) => {
     event.preventDefault();
+    if (saving.current) return;
     const found = validateDraft(draft, VERIFIED_CHARITIES);
     if (Object.keys(found).length > 0) {
       requestFocus();
@@ -69,7 +63,10 @@ function LaunchPage() {
       return;
     }
     const item: Draft = { ...draft, id: draft.id || newId(), name: draft.name.trim(), savedAt: new Date().toISOString(), proposer: address ?? "" };
-    if (store([item, ...drafts.filter((d) => d.id !== item.id)])) {
+    saving.current = true;
+    const saved = await commit(put(item));
+    saving.current = false;
+    if (saved) {
       setDraft((old) => ({ ...old, id: item.id }));
       setMessage({ ok: true, text: `Draft saved in this browser${address ? " with your address" : ""}. Nothing was launched or published.` });
       setRemoved(null);
@@ -82,7 +79,7 @@ function LaunchPage() {
     <div className="wrap page">
       <div className="page-head">
         <h1>Campaign launch studio</h1>
-        <p className="lede">Draft a token that funds a verified charity. Launching is not open yet.</p>
+        <p className="lede">Draft a token that funds a verified charity. Launching is not open yet. You can save a draft without a wallet.</p>
       </div>
       <form ref={form} onSubmit={submit} noValidate className="columns">
         <div className="steps">
@@ -169,12 +166,12 @@ function LaunchPage() {
                     <div className="actions">
                       <button type="button" className="btn btn-small" aria-label={`Edit draft ${d.name}`} onClick={() => { const { savedAt: _s, proposer: _p, ...rest } = d; setDraft(rest); setErrors({}); setMessage({ ok: true, text: `Editing ${d.name}.` }); }}>Edit</button>
                       <button type="button" className="btn btn-small" aria-label={`Download draft ${d.name}`} onClick={() => downloadJson(`donink-draft-${d.ticker}.json`, d)}>Download</button>
-                      <button type="button" className="btn btn-small" aria-label={`Delete draft ${d.name}`} onClick={() => { if (store(drafts.filter((x) => x.id !== d.id))) { setRemoved(d); if (draft.id === d.id) setDraft({ ...draft, id: "" }); } }}>Delete</button>
+                      <button type="button" className="btn btn-small" aria-label={`Delete draft ${d.name}`} onClick={async () => { if (await commit(remove(d.id))) { setRemoved(d); setDraft((old) => (old.id === d.id ? { ...old, id: "" } : old)); } }}>Delete</button>
                     </div>
                   </li>
                 ))}
               </ul>
-              <div role="status">{removed && <p className="undo">Deleted {removed.name}. <button type="button" className="btn btn-small" onClick={() => { if (store([removed, ...drafts])) setRemoved(null); }}>Undo</button></p>}</div>
+              <div role="status">{removed && <p className="undo">Deleted {removed.name}. <button type="button" className="btn btn-small" onClick={async () => { if (await commit(put(removed))) setRemoved(null); }}>Undo</button></p>}</div>
             </section>
           )}
         </aside>

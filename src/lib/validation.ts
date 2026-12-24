@@ -44,10 +44,15 @@ export function parseWebsite(value: string): URL | null {
 const SOCIAL_HOSTS = /(^|\.)(x|twitter|facebook|instagram|linktr|tiktok|youtube|t)\.(com|ee|me|co)$/i;
 const isDotOrg = (url: URL) => /\.org$/i.test(url.hostname);
 
-/** Accepts @name, name or a profile link, and returns the bare handle or null. */
+/** First path segments that X uses for its own pages, so they are never a profile. */
+const X_ROUTES = new Set(["i", "home", "explore", "search", "hashtag", "notifications", "messages", "bookmarks", "lists", "communities", "settings", "account", "compose", "intent", "share", "login", "logout", "signup", "oauth", "about", "jobs", "download", "tos", "privacy"]);
+
+/** Accepts @name, name or a link to an X profile, and returns the bare handle or null. */
 export function parseXHandle(value: string): string | null {
-  const text = value.trim().replace(/^https?:\/\/(www\.|mobile\.)?(x|twitter)\.com\//i, "").replace(/^@/, "").replace(/[/?].*$/, "");
-  return /^[A-Za-z0-9_]{1,15}$/.test(text) ? text : null;
+  const text = value.trim();
+  const link = /^(?:https?:\/\/)?(?:(?:www|mobile|m)\.)?(?:x|twitter)\.com\/([^/?#]+)\/?(?:[?#].*)?$/i.exec(text);
+  const handle = link ? link[1]! : text.replace(/^@/, "");
+  return /^[A-Za-z0-9_]{1,15}$/.test(handle) && !X_ROUTES.has(handle.toLowerCase()) ? handle : null;
 }
 
 export function validateNomination(input: NominationInput): Errors<NominationInput> {
@@ -67,7 +72,7 @@ export function validateNomination(input: NominationInput): Errors<NominationInp
   }
 
   if (input.xHandle.trim()) {
-    if (!parseXHandle(input.xHandle)) errors.xHandle = "Enter one X handle of up to 15 letters, digits or underscores";
+    if (!parseXHandle(input.xHandle)) errors.xHandle = "Enter the charity’s @handle or a link to its X profile";
   } else if (input.payout === "x-profile") {
     errors.xHandle = "Enter the X handle linked from the charity's .org website";
   }

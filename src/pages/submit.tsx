@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { CheckIcon } from "../components/Icons.tsx";
 import { mount } from "../components/Layout.tsx";
-import { Field, Out, useFocusFirstError } from "../components/ui.tsx";
+import { Field, focusInView, Out, useFocusFirstError } from "../components/ui.tsx";
 import { LINKS, VERIFIED_CHARITIES } from "../config/donink.ts";
-import { downloadJson, formatDate, load, newId, save, type Nomination } from "../lib/storage.ts";
+import { downloadJson, formatDate, newId, put, remove, useSaved, type Nomination } from "../lib/storage.ts";
 import { formatEin, parseWebsite, parseXHandle, STORY_MAX, validateNomination, type Errors, type NominationInput, type Payout } from "../lib/validation.ts";
 
 const EMPTY: NominationInput = { legalName: "", ein: "", website: "", payout: "", inkWallet: "", xHandle: "", story: "", contact: "", consent: false };
@@ -15,10 +15,11 @@ const PAYOUTS: { value: Payout; title: string; detail: string }[] = [
 ];
 const payoutTitle = (p: Payout) => PAYOUTS.find((x) => x.value === p)?.title ?? "Unknown";
 
-function NominationForm({ onSave }: { onSave: (n: Nomination) => boolean }) {
+function NominationForm({ onSave }: { onSave: (n: Nomination) => Promise<boolean> }) {
   const [input, setInput] = useState(EMPTY);
   const [errors, setErrors] = useState<Errors<NominationInput>>({});
   const [storageFailed, setStorageFailed] = useState(false);
+  const saving = useRef(false);
   const { form, requestFocus } = useFocusFirstError(errors);
 
   const set = <K extends keyof NominationInput>(key: K, value: NominationInput[K]) => {
@@ -26,8 +27,9 @@ function NominationForm({ onSave }: { onSave: (n: Nomination) => boolean }) {
     if (errors[key]) setErrors((old) => ({ ...old, [key]: undefined }));
   };
 
-  const submit = (event: FormEvent) => {
+  const submit = async (event: FormEvent) => {
     event.preventDefault();
+    if (saving.current) return;
     const found = validateNomination(input);
     setStorageFailed(false);
     if (Object.keys(found).length > 0) {
@@ -35,12 +37,14 @@ function NominationForm({ onSave }: { onSave: (n: Nomination) => boolean }) {
       setErrors(found);
       return;
     }
-    const saved = onSave({
+    saving.current = true;
+    const saved = await onSave({
       id: newId(), savedAt: new Date().toISOString(), legalName: input.legalName.trim(), ein: formatEin(input.ein),
       website: parseWebsite(input.website)!.href, payout: input.payout as Payout,
       inkWallet: input.payout === "ink-wallet" ? input.inkWallet.trim() : "", xHandle: parseXHandle(input.xHandle) ?? "",
       story: input.story.trim(), contact: input.contact.trim(),
     });
+    saving.current = false;
     if (!saved) setStorageFailed(true);
   };
   const count = Object.values(errors).filter(Boolean).length;
@@ -103,7 +107,7 @@ function NominationForm({ onSave }: { onSave: (n: Nomination) => boolean }) {
 
 function Confirmation({ item, onAgain }: { item: Nomination; onAgain: () => void }) {
   const heading = useRef<HTMLHeadingElement>(null);
-  useEffect(() => { heading.current?.focus(); }, []);
+  useEffect(() => { focusInView(heading.current); }, []);
   return (
     <div className="confirmation">
       <h2 ref={heading} tabIndex={-1}><CheckIcon />Saved locally for BananaLabs review</h2>
@@ -118,10 +122,9 @@ function Confirmation({ item, onAgain }: { item: Nomination; onAgain: () => void
 }
 
 function SubmitPage() {
-  const [items, setItems] = useState(() => load("nominations"));
+  const [items, commit] = useSaved("nominations");
   const [saved, setSaved] = useState<Nomination | null>(null);
   const [removed, setRemoved] = useState<Nomination | null>(null);
-  const store = (next: Nomination[]) => { const ok = save("nominations", next); if (ok) setItems(next); return ok; };
 
   return (
     <div className="wrap page">
@@ -133,7 +136,7 @@ function SubmitPage() {
         <div>
           {saved
             ? <Confirmation item={saved} onAgain={() => setSaved(null)} />
-            : <NominationForm onSave={(n) => { const ok = store([n, ...items]); if (ok) { setSaved(n); setRemoved(null); } return ok; }} />}
+            : <NominationForm onSave={async (n) => { const ok = await commit(put(n)); if (ok) { setSaved(n); setRemoved(null); } return ok; }} />}
         </div>
         <section className="aside" aria-labelledby="queue-title">
           <h2 id="queue-title">Review queue</h2>
@@ -154,12 +157,12 @@ function SubmitPage() {
                 <p className="status"><span>Saved in this browser only, not verified</span></p>
                 <div className="actions">
                   <button type="button" className="btn btn-small" aria-label={`Download the nomination for ${n.legalName}`} onClick={() => downloadJson(`donink-nomination-${n.ein}.json`, n)}>Download</button>
-                  <button type="button" className="btn btn-small" aria-label={`Delete the nomination for ${n.legalName}`} onClick={() => { if (store(items.filter((x) => x.id !== n.id))) setRemoved(n); }}>Delete</button>
+                  <button type="button" className="btn btn-small" aria-label={`Delete the nomination for ${n.legalName}`} onClick={async () => { if (await commit(remove(n.id))) setRemoved(n); }}>Delete</button>
                 </div>
               </li>
             ))}
           </ul>
-          <div role="status">{removed && <p className="undo">Deleted {removed.legalName}. <button type="button" className="btn btn-small" onClick={() => { if (store([removed, ...items])) setRemoved(null); }}>Undo</button></p>}</div>
+          <div role="status">{removed && <p className="undo">Deleted {removed.legalName}. <button type="button" className="btn btn-small" onClick={async () => { if (await commit(put(removed))) setRemoved(null); }}>Undo</button></p>}</div>
         </section>
       </div>
     </div>

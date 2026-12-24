@@ -1,4 +1,4 @@
-import { StrictMode, useState, type ReactNode } from "react";
+import { StrictMode, useState, useSyncExternalStore, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { BANANALABS_LEDGER, DONINK_TOKEN, INK, explorerAddress } from "../config/donink.ts";
 import { PAGES, type Page } from "../lib/paths.ts";
@@ -15,19 +15,29 @@ const NAV: { page: Page; label: string }[] = [
   { page: "impact", label: "Impact ledger" },
 ];
 
+/** Matches the 56rem breakpoint in site.css, where the navigation shows inline and the menu button goes. */
+const WIDE = window.matchMedia("(min-width: 56rem)");
+const watchWide = (changed: () => void) => { WIDE.addEventListener("change", changed); return () => WIDE.removeEventListener("change", changed); };
+
 function Header({ page }: { page: Page }) {
   const [open, setOpen] = useState(false);
+  const wide = useSyncExternalStore(watchWide, () => WIDE.matches);
+  // The Tab order follows what is on screen: inline before Connect, or below the button that opens it.
+  const nav = (
+    <nav id="site-nav" aria-label="Main" className={open ? "open" : ""}>
+      <ul>{NAV.map((n) => <li key={n.page}><a href={PAGES[n.page]} aria-current={n.page === page ? "page" : undefined}>{n.label}</a></li>)}</ul>
+    </nav>
+  );
   return (
     <header className="site-header" onKeyDown={(e) => { if (e.key === "Escape" && open) { setOpen(false); document.getElementById("menu-button")?.focus(); } }}>
       <div className="wrap header-row">
         <a className="brand" href={PAGES.home} aria-label="DONINK home"><Mark /><span>DONINK</span></a>
-        <nav id="site-nav" aria-label="Main" className={open ? "open" : ""}>
-          <ul>{NAV.map((n) => <li key={n.page}><a href={PAGES[n.page]} aria-current={n.page === page ? "page" : undefined}>{n.label}</a></li>)}</ul>
-        </nav>
+        {wide && nav}
         <div className="header-actions">
           <ConnectControl />
           <button type="button" id="menu-button" className="icon-btn menu-btn" aria-expanded={open} aria-controls="site-nav" aria-label="Menu" onClick={() => setOpen(!open)}>{open ? <CloseIcon /> : <MenuIcon />}</button>
         </div>
+        {!wide && nav}
       </div>
     </header>
   );
